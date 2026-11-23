@@ -1597,35 +1597,115 @@
     return { ok: true };
   }
 
+  /** 조회조건 「일자」칸만. 「반」「학년」칸은 절대 반환하지 않음. */
   function findDateControls() {
     var root = document.body || document.documentElement;
-    var labels = [];
+    var dateLabs = [];
+    var classLabs = [];
+    var lookupLabs = [];
     try {
-      labels = findElementsByExactText(root, "일자").concat(findLabelHits(root, "일자") || []);
+      dateLabs = findElementsByExactText(root, "일자").concat(findLabelHits(root, "일자") || []);
+      classLabs = findElementsByExactText(root, "반").concat(findLabelHits(root, "반") || []);
+      lookupLabs = findElementsByExactText(root, "조회").concat(findLabelHits(root, "조회") || []);
     } catch (eL) {
-      labels = [];
+      dateLabs = dateLabs || [];
     }
+    function bandY(el) {
+      if (!el || !visible(el)) return null;
+      var r = el.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) return null;
+      return (r.top + r.bottom) / 2;
+    }
+    function sameBand(a, b) {
+      if (a == null || b == null) return false;
+      return Math.abs(a - b) <= 28;
+    }
+    // 필터 밴드의 일자 라벨만 (사이드내비·본문 오탐 제외)
+    var dateLabel = null;
+    var dateY = null;
+    for (var di = 0; di < dateLabs.length; di++) {
+      var dl = dateLabs[di];
+      if (!visible(dl) || isSidenavContext(dl)) continue;
+      var dy = bandY(dl);
+      if (dy == null) continue;
+      // 같은 줄에 반 또는 학년도가 있으면 조회조건으로 본다
+      var hasMate = false;
+      for (var ci = 0; ci < classLabs.length; ci++) {
+        if (sameBand(dy, bandY(classLabs[ci]))) { hasMate = true; break; }
+      }
+      if (!hasMate) continue;
+      dateLabel = dl;
+      dateY = dy;
+      break;
+    }
+    if (!dateLabel) return [];
+    var lr = dateLabel.getBoundingClientRect();
+    var classRight = null;
+    for (var cj = 0; cj < classLabs.length; cj++) {
+      var cy = bandY(classLabs[cj]);
+      if (!sameBand(dateY, cy)) continue;
+      var cr = classLabs[cj].getBoundingClientRect();
+      if (cr.right <= lr.left + 8) {
+        classRight = classRight == null ? cr.right : Math.max(classRight, cr.right);
+      }
+    }
+    var lookupLeft = null;
+    for (var lj = 0; lj < lookupLabs.length; lj++) {
+      var ly = bandY(lookupLabs[lj]);
+      if (!sameBand(dateY, ly)) continue;
+      var lbr = lookupLabs[lj].getBoundingClientRect();
+      if (lbr.left >= lr.right - 8) {
+        lookupLeft = lookupLeft == null ? lbr.left : Math.min(lookupLeft, lbr.left);
+      }
+    }
+    function looksLikeClassField(el) {
+      var t = normText((el.value != null ? el.value : "") + " " + (el.textContent || ""));
+      if (/^\d{1,2}$/.test(t)) return true;
+      var blob = "";
+      try {
+        blob = String(el.className && el.className.baseVal != null ? el.className.baseVal : el.className || "");
+      } catch (eC) { blob = ""; }
+      if (/combo|Combo|select|Select|dropdown/i.test(blob) && !/date|Date|calendar|Calendar/i.test(blob)) return true;
+      return false;
+    }
+    function looksLikeDateField(el) {
+      var t = normText((el.value != null ? el.value : "") + " " + (el.textContent || ""));
+      if (/(?:19|20)\d{2}\D?\d{1,2}\D?\d{1,2}/.test(t)) return true;
+      if (/\d{8}/.test(t)) return true;
+      var blob = "";
+      try {
+        blob = String(el.className && el.className.baseVal != null ? el.className.baseVal : el.className || "");
+      } catch (eD) { blob = ""; }
+      if (/date|Date|calendar|Calendar|maskedit|MaskEdit/i.test(blob)) return true;
+      return false;
+    }
+    var scored = [];
+    var all = root.querySelectorAll("input, [class*='calendar'], [class*='Calendar'], [class*='Date'], [class*='date'], [class*='Edit'], [class*='edit']");
+    for (var j = 0; j < all.length; j++) {
+      var el = all[j];
+      if (!el || !el.getBoundingClientRect) continue;
+      if (!visible(el) && (el.tagName || "") !== "INPUT") continue;
+      if (isSidenavContext(el)) continue;
+      var r = el.getBoundingClientRect();
+      if (!(r.width > 8 && r.height > 8)) continue;
+      var cy = (r.top + r.bottom) / 2;
+      if (!sameBand(dateY, cy)) continue;
+      // 일자 라벨보다 왼쪽이면 반/학년 칸 — 거부
+      if (r.left + r.width / 2 < lr.right - 6) continue;
+      // 반 라벨 오른쪽 끝보다 왼쪽이면 거부
+      if (classRight != null && r.left + 4 < classRight) continue;
+      // 조회 버튼보다 오른쪽이면 거부
+      if (lookupLeft != null && r.left > lookupLeft + 8) continue;
+      if (looksLikeClassField(el) && !looksLikeDateField(el)) continue;
+      var score = 0;
+      if (looksLikeDateField(el)) score += 100;
+      score += Math.max(0, 40 - Math.abs(r.left - lr.right));
+      scored.push({ el: el, score: score });
+    }
+    scored.sort(function (a, b) { return b.score - a.score; });
     var out = [];
-    function push(el) {
-      if (!el || out.indexOf(el) >= 0) return;
-      if (!visible(el) && (el.tagName || "") !== "INPUT") return;
-      out.push(el);
-    }
-    for (var i = 0; i < labels.length; i++) {
-      var lab = labels[i];
-      var box = lab.closest("div, td, li, [class*='contentsbox']") || lab.parentElement;
-      if (box) {
-        var ins = box.querySelectorAll("input, [class*='Edit'], [class*='calendar'], [class*='Date']");
-        for (var k = 0; k < ins.length; k++) push(ins[k]);
-      }
-      var lr = lab.getBoundingClientRect();
-      var all = root.querySelectorAll("input, [class*='calendar']");
-      for (var j = 0; j < all.length && j < 80; j++) {
-        var r = all[j].getBoundingClientRect();
-        if (r.left + 4 < lr.right - 40) continue;
-        if (Math.abs((r.top + r.bottom) / 2 - (lr.top + lr.bottom) / 2) > 22) continue;
-        push(all[j]);
-      }
+    for (var s = 0; s < scored.length; s++) {
+      if (out.indexOf(scored[s].el) < 0) out.push(scored[s].el);
     }
     return out;
   }
@@ -1758,7 +1838,7 @@
     }
 
     var controls = findDateControls();
-    if (!controls.length) return pre.ok ? pre : { ok: false, code: pre.code || "date_unreadable" };
+    if (!controls.length) return { ok: false, code: "date_control_not_found" };
     pasteYmd(controls[0], ymd);
     await sleep(400);
     try {
