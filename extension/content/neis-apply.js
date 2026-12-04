@@ -2913,6 +2913,48 @@
       }
       targets = [cell];
     }
+    // 칸이 화면 밖(아래 y≈1170 등)이면 클릭이 팝업을 안 연다. 가운데로 올린 뒤 다시 고른다.
+    function inComfortableView(el) {
+      if (!el || !el.getBoundingClientRect) return false;
+      var r = el.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) return false;
+      var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+      return r.top > 70 && r.bottom < vh - 48;
+    }
+    async function ensureCellInView(el, rowEl) {
+      if (inComfortableView(el)) return;
+      var nodes = [el, rowEl];
+      for (var n = 0; n < nodes.length; n++) {
+        var node = nodes[n];
+        if (!node) continue;
+        try {
+          node.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+        } catch (eS) {
+          try { node.scrollIntoView(true); } catch (eS2) {}
+        }
+        var cur = node.parentElement;
+        for (var d = 0; d < 12 && cur; d++, cur = cur.parentElement) {
+          var st = null;
+          try { st = getComputedStyle(cur); } catch (eSt) { st = null; }
+          if (!st) continue;
+          var oy = st.overflowY || st.overflow || "";
+          if ((oy === "auto" || oy === "scroll") && cur.scrollHeight > cur.clientHeight + 8) {
+            var rr = node.getBoundingClientRect();
+            var cr = cur.getBoundingClientRect();
+            var delta = (rr.top + rr.height / 2) - (cr.top + cr.height / 2);
+            cur.scrollTop += delta;
+          }
+        }
+      }
+      await sleep(280);
+    }
+    await ensureCellInView(cell, row);
+    // 스크롤 후 좌표가 바뀌므로 헤더X×행Y로 다시 고른다.
+    cell = resolveCloseCellByHeaderX(row, cells, headerCx, null) || cell;
+    targets = closeClickTargets(cell, headerCx);
+    if (!targets.length) targets = [cell];
+    await ensureCellInView(cell, row);
+
     var modes = ["once"];
     var modesTried = ["once"];
     var popup = null;
