@@ -76,7 +76,8 @@
       .trim();
   }
 
-  /** 사이드내비(메시지함 등) — 「반」라벨 오탐 제외 */
+  /** 왼쪽 메뉴·사이드내비. 배율과 무관하게 텍스트·구조로만 판별. */
+  var MENU_BLOCK = /출석부출력|일일출결관리|반별\s*월\s*출결|출결현황|미인정결석|기본학적|메시지함|로그아웃|튜토리얼/;
   function isSidenavContext(el) {
     var cur = el;
     var depth = 0;
@@ -95,12 +96,30 @@
         aria = "";
       }
       var blob = id + " " + cls + " " + aria;
-      if (/sidenavigation|sidenav|cl-sidenavigation|메시지함/i.test(blob)) return true;
-      if (cur.tagName === "NAV" && /side|nav|메시지/i.test(blob)) return true;
+      if (/sidenavigation|sidenav|cl-sidenavigation|leftmenu|left-menu|lnb|cl-left|메시지함/i.test(blob)) return true;
+      if (cur.tagName === "NAV" && /side|nav|메시지|left/i.test(blob)) return true;
+      var own = "";
+      try { own = normText(cur.textContent || ""); } catch (eT) { own = ""; }
+      if (own && own.length < 40 && MENU_BLOCK.test(own)) return true;
       cur = cur.parentElement;
       depth++;
     }
     return false;
+  }
+  function isForbiddenClickTarget(el) {
+    if (!el) return true;
+    if (isSidenavContext(el)) return true;
+    var t = "";
+    try { t = normText(el.textContent || el.value || ""); } catch (e) { t = ""; }
+    if (t && t.length < 48 && MENU_BLOCK.test(t)) return true;
+    return false;
+  }
+  function stillOnDailyPage() {
+    var hay = "";
+    try {
+      hay = (document.title || "") + "\n" + ((document.body && document.body.innerText) || "");
+    } catch (e) { hay = ""; }
+    return hay.indexOf("일일출결관리") >= 0;
   }
 
   function findElementsByExactText(root, text) {
@@ -193,20 +212,30 @@
     return clickOnce(el);
   }
 
-  /** 실제 클릭 1회. pointer+click+elementFromPoint 이중 시퀀스 금지. */
+  /** 실제 클릭 1회. 왼쪽 메뉴·화면 밖 점은 절대 누르지 않음. */
   function clickOnce(el) {
     if (!el || !(el instanceof Element)) return false;
+    if (isForbiddenClickTarget(el)) return false;
+    if (!stillOnDailyPage()) return false;
     var doc = el.ownerDocument || document;
     var view = doc.defaultView || window;
     var r = el.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return false;
+    var vh = window.innerHeight || 800;
+    var vw = window.innerWidth || 1200;
+    // 화면 밖이면 누르지 않음. 배율마다 좌표가 달라도, 보이는 칸만 누른다.
+    if (r.bottom < 40 || r.top > vh - 8 || r.right < 8 || r.left > vw - 8) return false;
     var cx = r.left + r.width / 2;
     var cy = r.top + r.height / 2;
     var at = el;
     try {
       var hit = doc.elementFromPoint(cx, cy);
-      if (hit && hit instanceof Element) at = hit;
+      // 히트가 원래 칸(또는 그 자식)일 때만 교체. 메뉴·다른 위젯이면 원래 칸만.
+      if (hit && hit instanceof Element && (hit === el || el.contains(hit) || hit.contains(el))) {
+        if (!isForbiddenClickTarget(hit)) at = hit;
+      }
     } catch (eP) {}
+    if (isForbiddenClickTarget(at)) return false;
     try {
       if (typeof at.focus === "function") at.focus();
     } catch (eF) {}
